@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.python-version
+.venv/
+venv/
+env/
+
+# Local credentials and environment
+.env
+.cdsapirc
+
+# Generated forecast downloads and products
+nc_file/*.nc
+nc_file/*.zip
+csv_file/raw/*
+csv_file/corrected/*
+plots/raw/*
+plots/corrected/*
+
+# Keep generated-output directories visible in fresh clones.
+!csv_file/raw/.gitkeep
+!csv_file/corrected/.gitkeep
+!plots/raw/.gitkeep
+!plots/corrected/.gitkeep
+
+# Operating-system/editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
