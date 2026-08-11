@@ -1,6 +1,6 @@
 # GloFAS Bias-Correction Workflow
 
-This repository processes daily GloFAS river-discharge forecasts for Bangladesh stations. It downloads control and probabilistic forecasts, extracts station time series, updates observed water-level records, converts observed water level to discharge, applies a day-1 bias correction to the ensemble, and creates raw and corrected forecast plots.
+This repository processes GloFAS monthly river-discharge forecasts for some hydrological stations at Bangladesh (Any other points can be added). It downloads control (cf) and probabilistic (pf) forecasts, extracts station time series, updates observed water-level records, converts observed water level to discharge, applies a day-1 bias correction to the ensemble, and creates raw and corrected forecast plots.
 
 ## Repository Layout
 
@@ -26,7 +26,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Configure CDS API access in `~/.cdsapirc` as described by the Copernicus Climate Data Store. If your BWDB/FFWC access requires an internal header, copy `.env.example` to `.env`, set `FFWC_INTERNAL_KEY`, and export it before running.
+Configure CDS API access in `~/.cdsapirc` as described by the Copernicus Climate Data Store.
 
 Run the full workflow for a forecast issue date:
 
