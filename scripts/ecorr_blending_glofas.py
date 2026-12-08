@@ -89,6 +89,8 @@ def qbyRC(wl, station_id, date_str, model_dir=""):
 # GloFAS Bias Correction with Day-1 Constraint
 # ============================================================================
 NUM_ENS = 51
+MAX_OBS_AGE_DAYS = 3     # oldest day-1 observation accepted, in days before the issue date
+OBS_TIME = "06:00:00"    # daily observation time (BD) used for day 1
 
 def correct_station(date_str, station_id, raw_dir, out_dir, wl_dir, model_dir=""):
     """
@@ -97,8 +99,9 @@ def correct_station(date_str, station_id, raw_dir, out_dir, wl_dir, model_dir=""
     Workflow:
     1. Load raw GloFAS forecast (discharge en_00 to en_50)
     2. Load observed WL data
-    3. Find latest T06:00:00 observation
-    4. Convert obs WL → discharge via rating curve
+    3. Take the 06:00 WL on the issue date (or the latest earlier 06:00
+       reading, at most MAX_OBS_AGE_DAYS before it)
+    4. Convert it to discharge via the rating curve
     5. Calculate bias = obs_Q - ensemble_mean_Q
     6. Set ALL 51 members on day 1 = obs_Q
     7. Apply bias to all future days (day 2 onwards)
@@ -187,35 +190,46 @@ def correct_station(date_str, station_id, raw_dir, out_dir, wl_dir, model_dir=""
 
     print(f"[INFO] Loaded {len(wl_df)} valid WL observations")
     
-    # Find latest T06:00:00 observation
-    t06_data = wl_df[wl_df['timestamp'].dt.strftime('%H:%M:%S') == '06:00:00'].copy()
-    if t06_data.empty:
-        print(f"[ERROR] No T06:00:00 observations found")
+    # Observed discharge on the forecast issue date (day 1 of the forecast):
+    # the OBS_TIME (06:00 BD) water level of that day through the rating curve.
+    # The final plots use the same 06:00 value for each observed day, so
+    # corrected day 1 and the observed line meet exactly.
+    # If the issue date has no 06:00 reading, the latest earlier 06:00 reading
+    # within MAX_OBS_AGE_DAYS is used instead (with a warning).
+    issue_date = dt.strptime(date_str, "%Y%m%d").date()
+    t06 = wl_df[wl_df["timestamp"].dt.strftime("%H:%M:%S") == OBS_TIME]
+    t06 = t06[t06["timestamp"].dt.date <= issue_date]
+    if t06.empty:
+        print(f"[ERROR] No {OBS_TIME} WL observation on or before {issue_date}")
         return False
-    
-    latest_t06 = t06_data.iloc[-1]
-    obs_date = latest_t06['timestamp'].date()
-    obs_wl = float(latest_t06['WL'])
-    
-    print(f"[DEBUG] Latest T06:00:00 observation: {latest_t06['timestamp']} WL = {obs_wl:.2f} m")
-    
-    # Convert observed WL to discharge using rating curve
+
+    latest = t06.iloc[-1]
+    obs_date = latest["timestamp"].date()
+    obs_wl = float(latest["WL"])
+    age = (issue_date - obs_date).days
+    if age > MAX_OBS_AGE_DAYS:
+        print(f"[ERROR] Latest {OBS_TIME} WL is from {obs_date}, {age} days before the issue date "
+              f"(limit {MAX_OBS_AGE_DAYS}). Update wl_data/{station_id}.csv; station not corrected.")
+        return False
+    if age > 0:
+        print(f"[WARN] No {OBS_TIME} WL on {issue_date}; using {obs_date} ({age} day(s) earlier)")
+
     try:
-        obs_q = qbyRC(obs_wl, station_id, date_str, model_dir)
-        print(f"[DEBUG] Converted obs WL → Q = {obs_q:.2f} m³/s")
+        obs_q = float(qbyRC(obs_wl, station_id, date_str, model_dir))
     except Exception as e:
         print(f"[ERROR] Rating curve failed: {e}")
         return False
-    
-    # Get forecast for observation date
-    if obs_date not in all_ens.index.date:
-        print(f"[ERROR] No forecast for observation date {obs_date}")
+    print(f"[DEBUG] Observed {latest['timestamp']}: WL = {obs_wl:.2f} m -> Q = {obs_q:.2f} m³/s")
+
+    # Forecast row for the issue date (day 1)
+    if issue_date not in all_ens.index.date:
+        print(f"[ERROR] Forecast has no row for the issue date {issue_date}")
         return False
-    
+
     ens_cols = [f"en_{e:02d}" for e in range(0, NUM_ENS)]
-    forecast_row_idx = np.where(all_ens.index.date == obs_date)[0][0]
+    forecast_row_idx = np.where(all_ens.index.date == issue_date)[0][0]
     forecast_row = all_ens.iloc[forecast_row_idx]
-    
+
     # Calculate ensemble mean on day 1
     sim_q = float(forecast_row[ens_cols].mean())
     print(f"[DEBUG] Forecast ensemble mean Q (day 1) = {sim_q:.2f} m³/s")
@@ -229,7 +243,7 @@ def correct_station(date_str, station_id, raw_dir, out_dir, wl_dir, model_dir=""
     corrected_ens = all_ens.copy()
     
     # Day 1: set all members to observed Q
-    print(f"  → Day 1 ({obs_date}): set all 51 members = {obs_q:.2f} m³/s")
+    print(f"  → Day 1 ({issue_date}): set all 51 members = {obs_q:.2f} m³/s")
     corrected_ens.iloc[forecast_row_idx, corrected_ens.columns.get_indexer(ens_cols)] = obs_q
     
     # Days 2+: apply bias
@@ -239,7 +253,7 @@ def correct_station(date_str, station_id, raw_dir, out_dir, wl_dir, model_dir=""
             col = f"en_{ens:02d}"
             if col in corrected_ens.columns:
                 # Apply bias to all rows except day 1
-                mask = corrected_ens.index.date != obs_date
+                mask = corrected_ens.index.date != issue_date
                 corrected_ens.loc[mask, col] = corrected_ens.loc[mask, col] + bias
     
     # Save corrected forecast
