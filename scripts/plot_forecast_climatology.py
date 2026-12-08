@@ -24,8 +24,9 @@ Historical discharge
 --------------------
 Read from csv_file/obs_discharge.xlsx (one sheet per station: Date, discharge).
 Dates missing from the workbook - including stations whose sheet is empty - are
-filled with daily-mean discharge computed from wl_data/<station>.csv through the
-station rating curve (each WL reading -> Q, then averaged per day). Only dates
+filled with daily discharge computed from wl_data/<station>.csv: the 06:00
+water level of each day through the station rating curve (the same value the
+bias correction uses for day 1). Only dates
 before the forecast issue date are used for the historical statistics, which
 pool all years within +/-7 days of each calendar day. The merged series is
 written to csv_file/hist_discharge/<station>_daily_Q.csv with a `source` column.
@@ -82,6 +83,7 @@ DANGER_WL_M = {
 
 DANGER_MONTHS = set(range(5, 11))  # May..October
 OBS_DAYS = 15                       # observed days shown before the forecast
+OBS_TIME = "06:00:00"               # daily observation time (BD), same as the bias correction
 CLIM_HALF_WINDOW = 7                # +/- days pooled around each calendar day
 DPI = 300
 
@@ -152,11 +154,15 @@ def load_wl(station: str, wl_dir: Path) -> pd.DataFrame:
 
 
 def daily_q_from_wl(station: str, wl_dir: Path, model_dir: Path) -> pd.Series:
-    """Convert every WL reading to Q, then average per day (avoids the bias of
-    putting a daily-mean WL through a non-linear rating curve)."""
+    """Daily discharge = the OBS_TIME (06:00) water level of each day through
+    the rating curve - the same value the bias correction uses for day 1, so
+    the observed line and the corrected forecast meet exactly. Days without a
+    06:00 reading are left out."""
     wl = load_wl(station, wl_dir)
-    wl["Q"] = wl_to_q(station, wl["WL"].to_numpy(), pd.DatetimeIndex(wl["timestamp"]), model_dir)
-    return wl.groupby(wl["timestamp"].dt.normalize())["Q"].mean()
+    wl = wl[wl["timestamp"].dt.strftime("%H:%M:%S") == OBS_TIME]
+    wl = wl.drop_duplicates("timestamp", keep="last")
+    q = wl_to_q(station, wl["WL"].to_numpy(), pd.DatetimeIndex(wl["timestamp"]), model_dir)
+    return pd.Series(q, index=wl["timestamp"].dt.normalize().to_numpy(), name="Q")
 
 
 def load_obs_sheet(station: str, xlsx: Path) -> pd.Series:
@@ -176,7 +182,8 @@ def load_obs_sheet(station: str, xlsx: Path) -> pd.Series:
     return df[df["Q"] >= 0].groupby("date")["Q"].mean()
 
 
-def build_history(station: str, xlsx: Path, wl_dir: Path, model_dir: Path, out_dir: Path) -> pd.DataFrame:
+def build_history(station: str, xlsx: Path, wl_dir: Path, model_dir: Path, out_dir: Path):
+    """Return (merged history for the statistics, 06:00 WL-derived series)."""
     obs = load_obs_sheet(station, xlsx)
     rc = daily_q_from_wl(station, wl_dir, model_dir)
     extra = rc[~rc.index.isin(obs.index)]
@@ -187,7 +194,7 @@ def build_history(station: str, xlsx: Path, wl_dir: Path, model_dir: Path, out_d
     hist.index.name = "date"
     out_dir.mkdir(parents=True, exist_ok=True)
     hist.to_csv(out_dir / f"{station}_daily_Q.csv")
-    return hist
+    return hist, rc
 
 
 def load_forecast(path: Path) -> pd.DataFrame:
@@ -358,7 +365,7 @@ def plot_obs_forecast(station, issue, fc, hist, hist_clim, danger_q, danger_wl, 
     handles += forecast_layers(ax, fc)
     ax.plot(obs.index, obs.values, color=C_OBS, lw=2.0, marker="o", ms=3.5, zorder=6)
     n_missing = int(obs.isna().sum())
-    obs_label = "Observed" + (f" ({n_missing} days missing)" if n_missing else "")
+    obs_label = "Observed" + (f" ({n_missing} day{'s' if n_missing > 1 else ''} missing)" if n_missing else "")
     handles.insert(0, Line2D([], [], color=C_OBS, lw=2.0, marker="o", ms=3.5, label=obs_label))
 
     danger = draw_danger(ax, all_dates, danger_q, danger_wl)
@@ -388,7 +395,7 @@ def run_station(station: str, date_str: str, paths: dict) -> dict:
     issue = pd.to_datetime(date_str, format="%Y%m%d")
     fc = load_forecast(paths["corrected"] / f"Corr_GloFAS_{station}_{date_str}.csv")
 
-    hist_all = build_history(station, paths["xlsx"], paths["wl"], paths["rc"], paths["hist_out"])
+    hist_all, wl_q = build_history(station, paths["xlsx"], paths["wl"], paths["rc"], paths["hist_out"])
     hist_clim = hist_all[hist_all.index < issue]
 
     danger_wl = DANGER_WL_M[station]
@@ -401,7 +408,9 @@ def run_station(station: str, date_str: str, paths: dict) -> dict:
     p1 = paths["plots"] / f"{station}_{date_str}_climatology.png"
     p2 = paths["plots"] / f"{station}_{date_str}_obs_forecast.png"
     plot_climatology(station, issue, fc, hist_clim, danger_q, danger_wl, p1, src)
-    obs = plot_obs_forecast(station, issue, fc, hist_all, hist_clim, danger_q, danger_wl, p2, src)
+    # The observed line always uses the 06:00 WL-derived values (never the
+    # workbook), so it matches the value the bias correction used for day 1.
+    obs = plot_obs_forecast(station, issue, fc, wl_q.to_frame("Q"), hist_clim, danger_q, danger_wl, p2, src)
 
     n_xlsx = int((hist_clim["source"] == "obs_xlsx").sum())
     n_rc = int((hist_clim["source"] == "wl_rating_curve").sum())
