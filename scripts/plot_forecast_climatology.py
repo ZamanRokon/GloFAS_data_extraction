@@ -94,10 +94,12 @@ ML_STATIONS = {"sheola", "sunamganj"}
 
 ENS_COLS = [f"en_{i:02d}" for i in range(51)]
 
-C_HIST_BAND = "#d9d9d9"
-C_HIST_MED = "#737373"
-C_HIST_EDGE = "#a3a3a3"
-C_FC_BAND = "#9ecae1"
+# History is kept light so the forecast stays the focus.
+C_HIST_BAND = "#f0f0f0"
+C_HIST_MED = "#969696"
+C_HIST_EDGE = "#c8c8c8"
+C_FC_BAND = "#6baed6"
+FC_BAND_ALPHA = 0.45
 C_FC_MED = "#08519c"
 C_OBS = "#111111"
 C_DANGER = "#a50f15"
@@ -287,20 +289,20 @@ def history_layers(ax, clim):
     # Edges and median are drawn above the forecast band so the historical
     # range stays readable where the two overlap.
     for col in ("p25", "p75"):
-        ax.plot(clim.index, clim[col], color=C_HIST_EDGE, lw=0.9, zorder=4)
-    ax.plot(clim.index, clim["p50"], color=C_HIST_MED, lw=1.6, zorder=4)
+        ax.plot(clim.index, clim[col], color=C_HIST_EDGE, lw=0.8, zorder=4)
+    ax.plot(clim.index, clim["p50"], color=C_HIST_MED, lw=1.2, ls=(0, (5, 3)), zorder=4)
     return [
-        Patch(facecolor=C_HIST_BAND, edgecolor=C_HIST_EDGE, lw=0.9, label="Historical normal (25–75%)"),
-        Line2D([], [], color=C_HIST_MED, lw=1.6, label="Historical median"),
+        Patch(facecolor=C_HIST_BAND, edgecolor=C_HIST_EDGE, lw=0.8, label="Historical normal (25–75%)"),
+        Line2D([], [], color=C_HIST_MED, lw=1.2, ls=(0, (5, 3)), label="Historical median"),
     ]
 
 
 def forecast_layers(ax, fc):
-    ax.fill_between(fc.index, fc["p10"], fc["p90"], color=C_FC_BAND, alpha=0.5, lw=0, zorder=3)
-    ax.plot(fc.index, fc["p50"], color=C_FC_MED, lw=2.0, zorder=5)
+    ax.fill_between(fc.index, fc["p10"], fc["p90"], color=C_FC_BAND, alpha=FC_BAND_ALPHA, lw=0, zorder=3)
+    ax.plot(fc.index, fc["p50"], color=C_FC_MED, lw=2.2, zorder=5)
     return [
-        Patch(color=C_FC_BAND, alpha=0.5, label="Forecast range (10–90%)"),
-        Line2D([], [], color=C_FC_MED, lw=2.0, label="Forecast median"),
+        Patch(color=C_FC_BAND, alpha=FC_BAND_ALPHA, label="Forecast range (10–90%)"),
+        Line2D([], [], color=C_FC_MED, lw=2.2, label="Forecast median"),
     ]
 
 

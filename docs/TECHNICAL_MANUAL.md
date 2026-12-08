@@ -184,11 +184,11 @@ plots/corrected/<YYYYMMDD>/
 
 Forecast summary (both plots): for each date, the 10th, 50th and 90th percentiles of the 51 members (`en_00` to `en_50`). The 10-90 % range is a shaded blue band and the median is a solid blue line.
 
-Plot 1, `<station>_<YYYYMMDD>_climatology.png`: historical statistics for each calendar day, pooled from all years within ±7 days of that day and using only data before the issue date. The 25-75 % historical normal range is a grey band and the historical median is a grey line. 29 February is treated as 28 February.
+Plot 1, `<station>_<YYYYMMDD>_climatology.png`: historical statistics for each calendar day, pooled from all years within ±7 days of that day and using only data before the issue date. The 25-75 % historical normal range is a light grey band with thin edges and the historical median is a dashed grey line; history is deliberately kept light so the forecast stays the focus. 29 February is treated as 28 February.
 
 Plot 2, `<station>_<YYYYMMDD>_obs_forecast.png`: observed daily discharge for the 15 days up to the issue date (black line; missing days are left as gaps and counted in the legend), followed by the forecast range and median. The historical normal band and median (same method as plot 1) are drawn across the whole period, observed and forecast. A vertical line marks where observations end and the forecast starts.
 
-Layout (both plots): title centred above the plot; legend to the right of the plot area, vertically centred; x-axis limited to the first and last plotted dates (no empty margin). The forecast band is semi-transparent, and the historical 25th/75th percentile edges and median are drawn on top of it so the historical range stays visible where the two overlap.
+Layout (both plots): title centred above the plot; legend to the right of the plot area, vertically centred; x-axis limited to the first and last plotted dates (no empty margin). The forecast band (medium blue, semi-transparent) and the thick dark-blue forecast median carry the visual weight; the historical 25th/75th percentile edges and dashed median are drawn on top of the forecast band so the historical range stays visible where the two overlap.
 
 Danger level: the danger WL is converted to discharge with the station rating curve and drawn as a dashed red line only across plotted dates in May-October. When no plotted date is in May-October the line is omitted and the y-axis is fitted to the data alone; otherwise the y-axis is extended to include the danger level.
 
