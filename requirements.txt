@@ -5,5 +5,6 @@ netCDF4>=1.6
 numpy>=1.26
 pandas>=2.2
 requests>=2.31
-scikit-learn>=1.4
+scikit-learn==1.6.1  # rc_curve/*.joblib models were saved with 1.6.1
 xarray>=2024.1
+openpyxl>=3.1

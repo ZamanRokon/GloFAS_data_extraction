@@ -9,7 +9,8 @@ The pipeline produces:
 - raw station ensemble CSVs from GloFAS NetCDF forecasts;
 - updated observed water-level CSVs;
 - bias-corrected station ensemble CSVs;
-- raw and corrected ensemble plots with danger-level discharge reference lines.
+- raw and corrected ensemble plots with danger-level discharge reference lines;
+- final station plots comparing the corrected forecast with historical discharge and with the last 15 days of observations.
 
 ## 2. Inputs
 
@@ -23,7 +24,7 @@ Every run is keyed by a forecast issue date in `YYYYMMDD` format, for example:
 
 ### 2.2 GloFAS Forecast Data
 
-`scripts/download_glofas.py` retrieves data from the `cems-glofas-forecast` CDS dataset:
+`scripts/download_glofas.py` retrieves data from the `cems-glofas-forecast` dataset on the CEMS Early Warning Data Store (EWDS, `https://ewds.climate.copernicus.eu/api`). The URL is fixed in the script (override with `GLOFAS_EWDS_URL`); the API key comes from `GLOFAS_EWDS_KEY`, `CDSAPI_KEY` or `~/.cdsapirc`:
 
 - system version: `operational`
 - hydrological model: `lisflood`
@@ -42,9 +43,21 @@ nc_file/GloFAS_<YYYYMMDD>_cf.nc
 nc_file/GloFAS_<YYYYMMDD>_pf.nc
 ```
 
+#### Fallback source: Open-Meteo Flood API
+
+If the EWDS download fails for any reason (data store unreachable, dataset or key problem, data not yet published), `scripts/download_glofas.py` calls `scripts/fetch_glofas_openmeteo.py`. It requests `https://flood-api.open-meteo.com/v1/flood` for each station with `daily=river_discharge`, `ensemble=true` and a 30-day window starting on the issue date, and writes `csv_file/raw/<YYYYMMDD>/GloFAS_<station>_<YYYYMMDD>.csv` in the same `date,en_00..en_50` format (`river_discharge` → `en_00`, `river_discharge_memberNN` → `en_NN`). It also writes `csv_file/raw/<YYYYMMDD>/SOURCE.txt`; `scripts/extract_glofas.py` sees this file, skips extraction, and the final plots add "GloFAS via Open-Meteo" to their subtitle.
+
+Limitations of the fallback:
+
+- Open-Meteo serves only its latest GloFAS run. For an issue date more than one day old the values are not the original forecast for that date (the script prints a warning).
+- Open-Meteo uses the largest river within about 5 km of the coordinate rather than the nearest grid cell, so values can differ from the EWDS extraction.
+- Free use is for non-commercial purposes; the data are under CC BY 4.0.
+
+Choose the source with `GLOFAS_SOURCE`: `auto` (default, EWDS then Open-Meteo), `ewds` (EWDS only, fail if it fails) or `openmeteo` (skip EWDS).
+
 ### 2.3 Station Coordinates
 
-`scripts/extract_glofas.py` extracts the nearest GloFAS grid cell for these stations:
+Coordinates are defined once in `scripts/glofas_stations.py`. `scripts/extract_glofas.py` extracts the nearest GloFAS grid cell for these stations (the Open-Meteo fallback queries the same coordinates):
 
 | Station | Latitude | Longitude |
 | --- | ---: | ---: |
@@ -72,7 +85,13 @@ Observed water-level CSVs live in `wl_data/`. Each file contains timestamped wat
 
 The script uses BWDB as the primary source and FFWC as a secondary source for missing dates.
 
-### 2.5 Rating Curves
+### 2.5 Historical Observed Discharge
+
+`csv_file/obs_discharge.xlsx` holds daily observed discharge with one sheet per station (`hardinge_bridge`, `bahadurabad`, `amalshid`, `dalia`, `sheola`, `sunamganj`). Each sheet has two columns: `Date` and discharge (m³/s). Sheets may be empty or incomplete.
+
+For the final plots, any date not in the workbook is filled with daily discharge derived from `wl_data/`: every WL reading on that day is converted to Q with the station rating curve (section 2.6) and the values are averaged. Converting each reading before averaging avoids the bias of putting a daily-mean WL through a non-linear curve. The merged series is saved to `csv_file/hist_discharge/<station>_daily_Q.csv` with a `source` column (`obs_xlsx` or `wl_rating_curve`).
+
+### 2.6 Rating Curves
 
 The correction step converts observed water level to discharge:
 
@@ -149,6 +168,22 @@ plots/raw/<YYYYMMDD>/
 plots/corrected/<YYYYMMDD>/
 ```
 
+### 3.8 Final Plots
+
+`scripts/plot_forecast_climatology.py` reads the corrected ensemble and produces two plots per station in `plots/final/<YYYYMMDD>/`.
+
+Forecast summary (both plots): for each date, the 10th, 50th and 90th percentiles of the 51 members (`en_00` to `en_50`). The 10-90 % range is a shaded blue band and the median is a solid blue line.
+
+Plot 1, `<station>_<YYYYMMDD>_climatology.png`: historical statistics for each calendar day, pooled from all years within ±7 days of that day and using only data before the issue date. The 25-75 % historical normal range is a grey band and the historical median is a grey line. 29 February is treated as 28 February.
+
+Plot 2, `<station>_<YYYYMMDD>_obs_forecast.png`: observed daily discharge for the 15 days up to the issue date (black line; missing days are left as gaps and counted in the legend), followed by the forecast range and median. The historical normal band and median (same method as plot 1) are drawn across the whole period, observed and forecast. A vertical line marks where observations end and the forecast starts.
+
+Layout (both plots): title centred above the plot; legend to the right of the plot area, vertically centred; x-axis limited to the first and last plotted dates (no empty margin). The forecast band is semi-transparent, and the historical 25th/75th percentile edges and median are drawn on top of it so the historical range stays visible where the two overlap.
+
+Danger level: the danger WL is converted to discharge with the station rating curve and drawn as a dashed red line only across plotted dates in May-October. When no plotted date is in May-October the line is omitted and the y-axis is fitted to the data alone; otherwise the y-axis is extended to include the danger level.
+
+A run summary is written to `plots/final/<YYYYMMDD>/summary_<YYYYMMDD>.csv`.
+
 ## 4. Setup
 
 Create and activate a Python environment from the repository root:
@@ -160,7 +195,7 @@ pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-Configure Copernicus CDS credentials in `~/.cdsapirc`. Keep this file outside the repository.
+Put your ECMWF API key in `~/.cdsapirc` (or `CDSAPI_KEY`). Keep this file outside the repository. The download script always uses the EWDS URL, so `~/.cdsapirc` may point at CDS or ECDS for other projects. Accept the `cems-glofas-forecast` licence on the EWDS website once before the first download.
 
 Optional BWDB/FFWC internal header:
 
@@ -193,6 +228,7 @@ The shell script runs these steps in order:
 4. `scripts/ecorr_blending_glofas.py`
 5. `scripts/plot_corrected_glofas.py`
 6. `scripts/plot_raw_glofas.py`
+7. `scripts/plot_forecast_climatology.py`
 
 ## 6. Manual Step-by-Step Procedure
 
@@ -214,6 +250,8 @@ nc_file/GloFAS_<YYYYMMDD>_pf.nc
 ```bash
 python scripts/extract_glofas.py <YYYYMMDD>
 ```
+
+If step 1 used the Open-Meteo fallback, this step prints that the CSVs already exist and exits without error.
 
 Expected output folder:
 
@@ -257,6 +295,24 @@ python scripts/plot_corrected_glofas.py <YYYYMMDD>
 python scripts/plot_raw_glofas.py <YYYYMMDD>
 ```
 
+### Step 7: Final plots (forecast vs history, observed + forecast)
+
+```bash
+python scripts/plot_forecast_climatology.py <YYYYMMDD>
+```
+
+To plot one station:
+
+```bash
+python scripts/plot_forecast_climatology.py <YYYYMMDD> sheola
+```
+
+Expected output folder:
+
+```text
+plots/final/<YYYYMMDD>/
+```
+
 ## 7. Version-Control Policy
 
 Track:
@@ -265,24 +321,38 @@ Track:
 - `requirements.txt`;
 - documentation;
 - `wl_data/` observed station CSVs;
-- `rc_curve/` rating-curve model artifacts.
+- `rc_curve/` rating-curve model artifacts;
+- `docs/images/` example plots used in the README.
 
 Do not track:
 
 - downloaded NetCDF files;
 - extracted raw/corrected forecast CSV outputs;
-- generated plots;
+- generated plots and `csv_file/hist_discharge/`;
+- `csv_file/obs_discharge.xlsx` (historical observed discharge, kept local; without it the history comes from `wl_data/` only);
 - local credentials such as `.env` or `.cdsapirc`.
 
 ## 8. Troubleshooting
 
-### CDS authentication fails
+### EWDS fails but the run continues with "Falling back to the Open-Meteo Flood API"
 
-Check that `~/.cdsapirc` exists and contains a valid CDS API URL and key.
+This is expected behaviour when EWDS cannot deliver. Check the `[WARN] EWDS download failed:` line for the reason, fix it if needed and rerun with `GLOFAS_SOURCE=ewds` to replace the fallback data.
+
+### Download fails: "dataset cems-glofas-forecast not found" (404)
+
+The request went to a data store that does not host GloFAS (for example `https://ecds.ecmwf.int/api` or the Climate Data Store). GloFAS is only on EWDS. The current `scripts/download_glofas.py` always uses `https://ewds.climate.copernicus.eu/api`; check that `GLOFAS_EWDS_URL` is not set to another address.
+
+### Authentication or licence errors
+
+Check that `~/.cdsapirc` (or `CDSAPI_KEY` / `GLOFAS_EWDS_KEY`) holds a valid ECMWF API key, and that the GloFAS forecast licence has been accepted on the EWDS website while logged in with the same account.
 
 ### BWDB or FFWC requests fail
 
 Some endpoints may require an internal request key. Set `FFWC_INTERNAL_KEY` in `.env`, export it in the shell, and rerun `scripts/update_wl.py`.
+
+### Final plots show "N days missing" or a short history
+
+The observed line and the historical statistics come from `csv_file/obs_discharge.xlsx` and `wl_data/`. Run `scripts/update_wl.py` first, and check `csv_file/hist_discharge/<station>_daily_Q.csv` to see which dates came from which source.
 
 ### ML rating curve files are missing
 
@@ -294,3 +364,5 @@ rc_curve/sheola_scaler.joblib
 rc_curve/sunamganj_model.joblib
 rc_curve/sunamganj_scaler.joblib
 ```
+
+The models were saved with scikit-learn 1.6.1; `requirements.txt` pins that version because other versions warn and may predict differently.

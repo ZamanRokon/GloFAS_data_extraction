@@ -1,124 +1,133 @@
-import cdsapi
-import sys
+#!/usr/bin/env python3
+"""Download GloFAS control (CF) and perturbed (PF) forecasts for one issue date.
+
+Sources, in order (set GLOFAS_SOURCE to force one):
+  1. EWDS  - CEMS Early Warning Data Store, https://ewds.climate.copernicus.eu/api
+             Writes nc_file/GloFAS_<date>_cf.nc and _pf.nc; extract_glofas.py
+             then makes the station CSVs.
+  2. Open-Meteo Flood API - used automatically when the EWDS download fails.
+             Writes the station CSVs in csv_file/raw/<date>/ directly
+             (see fetch_glofas_openmeteo.py), and extract_glofas.py skips.
+
+GLOFAS_SOURCE = auto (default) | ewds | openmeteo
+
+The EWDS URL is fixed here so ~/.cdsapirc can keep pointing at another data
+store (CDS, ECDS, ...) for other work. The API key is read from
+GLOFAS_EWDS_KEY, CDSAPI_KEY or ~/.cdsapirc.
+
+Usage: python scripts/download_glofas.py YYYYMMDD
+"""
+
 import os
-from pathlib import Path
-import zipfile
 import shutil
+import sys
+import tempfile
+import zipfile
 from datetime import datetime
+from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+EWDS_URL = os.environ.get("GLOFAS_EWDS_URL", "https://ewds.climate.copernicus.eu/api")
+AREA = [27, 87, 20, 93]  # N, W, S, E
+LEADTIME_HOURS = [str(24 * i) for i in range(1, 31)]  # 24..720 h = 30 days
 
-# Get date from command line
-if len(sys.argv) < 2:
-    print("Usage: python scripts/download_glofas.py <YYYYMMDD>")
-    print("Example: python scripts/download_glofas.py 20260722")
-    sys.exit(1)
 
-date_str = sys.argv[1]
+def _request(product_type: str, date_obj: datetime) -> dict:
+    return {
+        "system_version": ["operational"],
+        "hydrological_model": ["lisflood"],
+        "product_type": [product_type],
+        "variable": "river_discharge_in_the_last_24_hours",
+        "year": [f"{date_obj.year}"],
+        "month": [f"{date_obj.month:02d}"],
+        "day": [f"{date_obj.day:02d}"],
+        "leadtime_hour": LEADTIME_HOURS,
+        "data_format": "netcdf",
+        "download_format": "zip",
+        "area": AREA,
+    }
 
-# Parse date
-try:
-    date_obj = datetime.strptime(date_str, '%Y%m%d')
-    year = str(date_obj.year)
-    month = f"{date_obj.month:02d}"
-    day = f"{date_obj.day:02d}"
-except ValueError:
-    print("Invalid date format. Use YYYYMMDD (e.g., 20260722)")
-    sys.exit(1)
 
-# Output directory
-output_dir = REPO_ROOT / "nc_file"
-Path(output_dir).mkdir(parents=True, exist_ok=True)
+def _retrieve_nc(client, product_type: str, date_obj: datetime, target: Path) -> None:
+    """Download one product as a zip and move the NetCDF inside it to target."""
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        zip_path = Path(tmp) / "download.zip"
+        client.retrieve("cems-glofas-forecast", _request(product_type, date_obj)).download(str(zip_path))
+        with zipfile.ZipFile(zip_path) as zf:
+            zf.extractall(tmp)
+        nc_files = sorted(Path(tmp).rglob("*.nc"))
+        if not nc_files:
+            raise RuntimeError(f"No NetCDF file inside the {product_type} download")
+        shutil.move(str(nc_files[0]), target)
 
-# Leadtime hours: 24, 48, 72, ..., 720 (30 days)
-leadtime_hours = [str(24 * i) for i in range(1, 31)]
 
-# CDS API client
-client = cdsapi.Client()
+def download_ewds(date_str: str) -> None:
+    import cdsapi
 
-# ============================================================
-# DOWNLOAD CONTROL FORECAST (CF)
-# ============================================================
-print(f"\n[1/2] Downloading GloFAS CF (control forecast) for {date_str}...")
+    date_obj = datetime.strptime(date_str, "%Y%m%d")
+    output_dir = REPO_ROOT / "nc_file"
+    output_dir.mkdir(parents=True, exist_ok=True)
 
-request_cf = {
-    "system_version": ["operational"],
-    "hydrological_model": ["lisflood"],
-    "product_type": ["control_forecast"],
-    "variable": "river_discharge_in_the_last_24_hours",
-    "year": [year],
-    "month": [month],
-    "day": [day],
-    "leadtime_hour": leadtime_hours,
-    "data_format": "netcdf",
-    "download_format": "zip",
-    "area": [27, 87, 20, 93]
-}
+    print(f"Data store: {EWDS_URL}")
+    client = cdsapi.Client(url=EWDS_URL, key=os.environ.get("GLOFAS_EWDS_KEY"))
 
-cf_zip = output_dir / f"GloFAS_{date_str}_cf.zip"
-cf_request = client.retrieve("cems-glofas-forecast", request_cf)
-cf_request.download(str(cf_zip))
-print(f"✓ Downloaded CF to {cf_zip}")
+    print(f"\n[1/2] Downloading GloFAS CF (control forecast) for {date_str}...")
+    cf = output_dir / f"GloFAS_{date_str}_cf.nc"
+    _retrieve_nc(client, "control_forecast", date_obj, cf)
+    print(f"✓ {cf.name}")
 
-# Extract and rename CF
-print("Extracting CF file...")
-with zipfile.ZipFile(cf_zip, 'r') as zip_ref:
-    zip_ref.extractall(output_dir)
+    print(f"\n[2/2] Downloading GloFAS PF (ensemble perturbed forecasts) for {date_str}...")
+    pf = output_dir / f"GloFAS_{date_str}_pf.nc"
+    _retrieve_nc(client, "ensemble_perturbed_forecasts", date_obj, pf)
+    print(f"✓ {pf.name}")
 
-# Find and rename the extracted NC file
-for file in os.listdir(output_dir):
-    if file.endswith('.nc') and 'cf' not in file.lower():
-        old_path = os.path.join(output_dir, file)
-        new_path = output_dir / f"GloFAS_{date_str}_cf.nc"
-        shutil.move(old_path, new_path)
-        print(f"✓ Renamed to GloFAS_{date_str}_cf.nc")
-        break
+    # A previous Open-Meteo fallback for the same date must not be mistaken for EWDS data.
+    marker = REPO_ROOT / "csv_file" / "raw" / date_str / "SOURCE.txt"
+    if marker.exists():
+        marker.unlink()
 
-# Remove zip
-os.remove(cf_zip)
 
-# ============================================================
-# DOWNLOAD PROBABILISTIC FORECAST (PF)
-# ============================================================
-print(f"\n[2/2] Downloading GloFAS PF (ensemble perturbed forecasts) for {date_str}...")
+def download_openmeteo(date_str: str) -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import fetch_glofas_openmeteo
 
-request_pf = {
-    "system_version": ["operational"],
-    "hydrological_model": ["lisflood"],
-    "product_type": ["ensemble_perturbed_forecasts"],
-    "variable": "river_discharge_in_the_last_24_hours",
-    "year": [year],
-    "month": [month],
-    "day": [day],
-    "leadtime_hour": leadtime_hours,
-    "data_format": "netcdf",
-    "download_format": "zip",
-    "area": [27, 87, 20, 93]
-}
+    if fetch_glofas_openmeteo.main(date_str) != 0:
+        raise RuntimeError("Open-Meteo fallback returned no station data")
 
-pf_zip = output_dir / f"GloFAS_{date_str}_pf.zip"
-pf_request = client.retrieve("cems-glofas-forecast", request_pf)
-pf_request.download(str(pf_zip))
-print(f"✓ Downloaded PF to {pf_zip}")
 
-# Extract and rename PF
-print("Extracting PF file...")
-with zipfile.ZipFile(pf_zip, 'r') as zip_ref:
-    zip_ref.extractall(output_dir)
+def main() -> None:
+    if len(sys.argv) < 2:
+        print("Usage: python scripts/download_glofas.py <YYYYMMDD>")
+        sys.exit(1)
+    date_str = sys.argv[1]
+    try:
+        datetime.strptime(date_str, "%Y%m%d")
+    except ValueError:
+        print("Invalid date format. Use YYYYMMDD (e.g., 20260722)")
+        sys.exit(1)
 
-# Find and rename the extracted NC file
-for file in os.listdir(output_dir):
-    if file.endswith('.nc') and 'pf' not in file.lower() and 'cf' not in file.lower():
-        old_path = os.path.join(output_dir, file)
-        new_path = output_dir / f"GloFAS_{date_str}_pf.nc"
-        shutil.move(old_path, new_path)
-        print(f"✓ Renamed to GloFAS_{date_str}_pf.nc")
-        break
+    source = os.environ.get("GLOFAS_SOURCE", "auto").strip().lower()
+    if source not in {"auto", "ewds", "openmeteo"}:
+        print(f"GLOFAS_SOURCE must be auto, ewds or openmeteo (got '{source}')")
+        sys.exit(1)
 
-# Remove zip
-os.remove(pf_zip)
+    if source in {"auto", "ewds"}:
+        try:
+            download_ewds(date_str)
+            print("\n✓ EWDS download complete")
+            return
+        except Exception as exc:
+            print(f"\n[WARN] EWDS download failed: {exc}")
+            if source == "ewds":
+                sys.exit(1)
+            print("[INFO] Falling back to the Open-Meteo Flood API\n")
 
-print(f"\n✓ All done!")
-print(f"Files saved to: {output_dir}")
-print(f"  - GloFAS_{date_str}_cf.nc")
-print(f"  - GloFAS_{date_str}_pf.nc")
+    try:
+        download_openmeteo(date_str)
+    except Exception as exc:
+        print(f"[ERROR] {exc}")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

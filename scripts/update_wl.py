@@ -41,10 +41,10 @@ def stamp(date_str: str, time_str: str) -> str:
 # Primary: BWDB
 def build_ffwc_headers() -> dict:
     """Build shared request headers for BWDB/FFWC water-level endpoints."""
-    headers = {
-        "User-Agent": "Mozilla/5.0",
-        "Referer": "https://ffwc.gov.bd",
-        "Accept": "application/json",
+    headers = {"User-Agent": "Mozilla/5.0",
+                   "x-ffwc-internal-key": "FFWC-Project-2026-Secure-V1",
+                   "Referer": "https://ffwc.gov.bd",
+                   "Accept": "application/json"
     }
 
     internal_key = os.getenv("FFWC_INTERNAL_KEY")

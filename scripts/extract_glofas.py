@@ -4,6 +4,8 @@ import numpy as np
 from pathlib import Path
 import sys
 
+from glofas_stations import STATIONS
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Get date from command line
@@ -22,19 +24,21 @@ output_dir = REPO_ROOT / "csv_file" / "raw" / date_str
 # Create output directory if not exists
 Path(output_dir).mkdir(parents=True, exist_ok=True)
 
-# Station coordinates
-stations = {
-    'bahadurabad': (25.125, 89.67),
-    'dalia': (26.124, 89.079),
-    'hardinge_bridge': (24.0679, 89.0179),
-    'bhairab_bazar': (24.022, 90.981),
-    'amalshid': (24.882, 92.493),
-    'sheola': (24.872, 92.197),
-    'markuli': (24.684, 91.386),
-    'chhatak': (25.016, 91.688),
-    'sunamganj': (25.076, 91.425),
-    'goalondo': (23.762, 89.822)
-}
+# If the NetCDF files are missing but download_glofas.py fell back to the
+# Open-Meteo Flood API, the station CSVs are already in output_dir.
+source_marker = Path(output_dir) / "SOURCE.txt"
+if not (nc_file_cf.exists() and nc_file_pf.exists()):
+    if source_marker.exists():
+        print("NetCDF files not found; station CSVs were written by the Open-Meteo fallback.")
+        print(f"Skipping extraction. Files in: {output_dir}")
+        sys.exit(0)
+    print(f"[ERROR] Missing {nc_file_cf} or {nc_file_pf}. Run scripts/download_glofas.py first.")
+    sys.exit(1)
+if source_marker.exists():
+    source_marker.unlink()  # EWDS NetCDF wins over an earlier fallback for this date
+
+# Station coordinates (shared with the Open-Meteo fallback)
+stations = STATIONS
 
 # Open NetCDF files
 print("Opening CF (control forecast) file...")

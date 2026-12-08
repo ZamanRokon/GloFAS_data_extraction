@@ -10,6 +10,9 @@ env/
 .env
 .cdsapirc
 
+# Historical observed discharge is kept local only (not published)
+csv_file/obs_discharge.xlsx
+
 # Generated forecast downloads and products
 nc_file/*.nc
 nc_file/*.zip
@@ -17,12 +20,16 @@ csv_file/raw/*
 csv_file/corrected/*
 plots/raw/*
 plots/corrected/*
+plots/final/*
+csv_file/hist_discharge/*
 
 # Keep generated-output directories visible in fresh clones.
 !csv_file/raw/.gitkeep
 !csv_file/corrected/.gitkeep
 !plots/raw/.gitkeep
 !plots/corrected/.gitkeep
+!plots/final/.gitkeep
+!csv_file/hist_discharge/.gitkeep
 
 # Operating-system/editor noise
 .DS_Store

@@ -54,6 +54,7 @@ SCRIPTS=(
     "scripts/ecorr_blending_glofas.py"
     "scripts/plot_corrected_glofas.py"
     "scripts/plot_raw_glofas.py"
+    "scripts/plot_forecast_climatology.py"
 )
 
 # -----------------------------------------------------------------------------
