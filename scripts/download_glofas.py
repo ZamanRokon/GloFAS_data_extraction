@@ -11,6 +11,11 @@ Sources, in order (set GLOFAS_SOURCE to force one):
 
 GLOFAS_SOURCE = auto (default) | ewds | openmeteo
 
+Files that already exist are reused, so a re-run for the same date skips the
+download: valid NetCDF files in nc_file/ (EWDS), or a complete set of station
+CSVs from an earlier Open-Meteo fetch when EWDS still fails. Set GLOFAS_FORCE=1
+to download again.
+
 The EWDS URL is fixed here so ~/.cdsapirc can keep pointing at another data
 store (CDS, ECDS, ...) for other work. The API key is read from
 GLOFAS_EWDS_KEY, CDSAPI_KEY or ~/.cdsapirc.
@@ -30,6 +35,29 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 EWDS_URL = os.environ.get("GLOFAS_EWDS_URL", "https://ewds.climate.copernicus.eu/api")
 AREA = [27, 87, 20, 93]  # N, W, S, E
 LEADTIME_HOURS = [str(24 * i) for i in range(1, 31)]  # 24..720 h = 30 days
+FORCE = os.environ.get("GLOFAS_FORCE", "").strip().lower() in {"1", "true", "yes"}
+
+
+def nc_ok(path: Path) -> bool:
+    """True if path is a readable GloFAS NetCDF containing dis24."""
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    try:
+        import xarray as xr
+
+        with xr.open_dataset(path) as ds:
+            return "dis24" in ds
+    except Exception:
+        return False
+
+
+def raw_csvs_complete(date_str: str) -> bool:
+    """True if every station CSV for this date is already in csv_file/raw/<date>/."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from glofas_stations import STATIONS
+
+    raw_dir = REPO_ROOT / "csv_file" / "raw" / date_str
+    return all((raw_dir / f"GloFAS_{s}_{date_str}.csv").exists() for s in STATIONS)
 
 
 def _request(product_type: str, date_obj: datetime) -> dict:
@@ -68,18 +96,22 @@ def download_ewds(date_str: str) -> None:
     output_dir = REPO_ROOT / "nc_file"
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"Data store: {EWDS_URL}")
-    client = cdsapi.Client(url=EWDS_URL, key=os.environ.get("GLOFAS_EWDS_KEY"))
-
-    print(f"\n[1/2] Downloading GloFAS CF (control forecast) for {date_str}...")
-    cf = output_dir / f"GloFAS_{date_str}_cf.nc"
-    _retrieve_nc(client, "control_forecast", date_obj, cf)
-    print(f"✓ {cf.name}")
-
-    print(f"\n[2/2] Downloading GloFAS PF (ensemble perturbed forecasts) for {date_str}...")
-    pf = output_dir / f"GloFAS_{date_str}_pf.nc"
-    _retrieve_nc(client, "ensemble_perturbed_forecasts", date_obj, pf)
-    print(f"✓ {pf.name}")
+    jobs = [
+        ("CF (control forecast)", "control_forecast", output_dir / f"GloFAS_{date_str}_cf.nc"),
+        ("PF (ensemble perturbed forecasts)", "ensemble_perturbed_forecasts",
+         output_dir / f"GloFAS_{date_str}_pf.nc"),
+    ]
+    client = None
+    for i, (label, product, target) in enumerate(jobs, start=1):
+        if not FORCE and nc_ok(target):
+            print(f"[{i}/2] {target.name} already exists and is valid - skipping download")
+            continue
+        if client is None:
+            print(f"Data store: {EWDS_URL}")
+            client = cdsapi.Client(url=EWDS_URL, key=os.environ.get("GLOFAS_EWDS_KEY"))
+        print(f"\n[{i}/2] Downloading GloFAS {label} for {date_str}...")
+        _retrieve_nc(client, product, date_obj, target)
+        print(f"✓ {target.name}")
 
     # A previous Open-Meteo fallback for the same date must not be mistaken for EWDS data.
     marker = REPO_ROOT / "csv_file" / "raw" / date_str / "SOURCE.txt"
@@ -88,6 +120,10 @@ def download_ewds(date_str: str) -> None:
 
 
 def download_openmeteo(date_str: str) -> None:
+    marker = REPO_ROOT / "csv_file" / "raw" / date_str / "SOURCE.txt"
+    if not FORCE and marker.exists() and raw_csvs_complete(date_str):
+        print(f"Open-Meteo station CSVs for {date_str} already exist - skipping fetch")
+        return
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import fetch_glofas_openmeteo
 
@@ -107,6 +143,8 @@ def main() -> None:
         sys.exit(1)
 
     source = os.environ.get("GLOFAS_SOURCE", "auto").strip().lower()
+    if FORCE:
+        print("[INFO] GLOFAS_FORCE is set - existing files will be downloaded again")
     if source not in {"auto", "ewds", "openmeteo"}:
         print(f"GLOFAS_SOURCE must be auto, ewds or openmeteo (got '{source}')")
         sys.exit(1)
@@ -114,7 +152,7 @@ def main() -> None:
     if source in {"auto", "ewds"}:
         try:
             download_ewds(date_str)
-            print("\n✓ EWDS download complete")
+            print("\n✓ EWDS files ready")
             return
         except Exception as exc:
             print(f"\n[WARN] EWDS download failed: {exc}")

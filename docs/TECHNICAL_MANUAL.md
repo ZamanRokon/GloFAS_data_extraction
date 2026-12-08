@@ -53,6 +53,16 @@ Limitations of the fallback:
 - Open-Meteo uses the largest river within about 5 km of the coordinate rather than the nearest grid cell, so values can differ from the EWDS extraction.
 - Free use is for non-commercial purposes; the data are under CC BY 4.0.
 
+#### Re-runs and skipping
+
+Download and extraction skip work that is already done for the issue date:
+
+- `download_glofas.py` checks each NetCDF file (CF and PF) separately. If it exists, opens and contains `dis24`, it is not downloaded again; a missing or broken file is downloaded.
+- If EWDS fails again and a complete set of Open-Meteo CSVs (with `SOURCE.txt`) already exists for that date, the Open-Meteo fetch is skipped too.
+- `extract_glofas.py` skips when every station CSV exists and is newer than both NetCDF files.
+
+Water-level update, bias correction and all plots always run, because they depend on the latest observations. Set `GLOFAS_FORCE=1` to download and extract again regardless.
+
 Choose the source with `GLOFAS_SOURCE`: `auto` (default, EWDS then Open-Meteo), `ewds` (EWDS only, fail if it fails) or `openmeteo` (skip EWDS).
 
 ### 2.3 Station Coordinates
@@ -250,6 +260,8 @@ nc_file/GloFAS_<YYYYMMDD>_pf.nc
 ```bash
 python scripts/extract_glofas.py <YYYYMMDD>
 ```
+
+If the station CSVs are already newer than the NetCDF files, this step reports that and exits without re-extracting (use `GLOFAS_FORCE=1` to redo it).
 
 If step 1 used the Open-Meteo fallback, this step prints that the CSVs already exist and exits without error.
 

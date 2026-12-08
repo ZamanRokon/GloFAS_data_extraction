@@ -1,6 +1,4 @@
-import xarray as xr
-import pandas as pd
-import numpy as np
+import os
 from pathlib import Path
 import sys
 
@@ -36,6 +34,19 @@ if not (nc_file_cf.exists() and nc_file_pf.exists()):
     sys.exit(1)
 if source_marker.exists():
     source_marker.unlink()  # EWDS NetCDF wins over an earlier fallback for this date
+else:
+    # Skip if every station CSV exists and is newer than both NetCDF files.
+    force = os.environ.get("GLOFAS_FORCE", "").strip().lower() in {"1", "true", "yes"}
+    csvs = [Path(output_dir) / f"GloFAS_{s}_{date_str}.csv" for s in STATIONS]
+    nc_time = max(nc_file_cf.stat().st_mtime, nc_file_pf.stat().st_mtime)
+    if not force and all(p.exists() and p.stat().st_mtime >= nc_time for p in csvs):
+        print(f"Station CSVs for {date_str} already extracted and up to date - skipping")
+        print(f"Files in: {output_dir}  (set GLOFAS_FORCE=1 to re-extract)")
+        sys.exit(0)
+
+import numpy as np
+import pandas as pd
+import xarray as xr
 
 # Station coordinates (shared with the Open-Meteo fallback)
 stations = STATIONS

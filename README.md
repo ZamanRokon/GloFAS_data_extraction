@@ -40,6 +40,12 @@ Configure your ECMWF API key in `~/.cdsapirc` (or the `CDSAPI_KEY` environment v
 | EWDS (`cems-glofas-forecast`) | First choice | Official CEMS distribution; any past issue date; nearest grid cell per station. |
 | Open-Meteo Flood API | Automatically if EWDS fails | Free, no key; GloFAS v4, 0.05°, 30 days, 50 members + control. Serves the **latest run only**, so use it for today's or yesterday's issue date. Picks the largest river within ~5 km of the station, which can differ from the EWDS grid cell. Final plots are labelled "GloFAS via Open-Meteo". |
 
+Re-running a date reuses what is already on disk: valid NetCDF files are not downloaded again, and station CSVs that are newer than the NetCDF files are not extracted again (the same goes for a complete set of Open-Meteo CSVs). Set `GLOFAS_FORCE=1` to download and extract again:
+
+```bash
+GLOFAS_FORCE=1 bash scripts/glofas_correction.sh 20261207
+```
+
 Force a source with `GLOFAS_SOURCE=ewds` or `GLOFAS_SOURCE=openmeteo` (default `auto`), for example:
 
 ```bash
